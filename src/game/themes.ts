@@ -1,13 +1,20 @@
 // City themes: sky, pre-rendered parallax skylines and landmarks, road palette.
 import type { Weather } from './particles'
+import { paintHills, paintMesas, paintPeaks } from './scenic'
 
-export type ThemeId = 'reykjavik' | 'tokyo' | 'dubai' | 'paris' | 'newyork'
+export type ThemeId = 'harbor' | 'alps' | 'canyon' | 'autumn' | 'tropic' | 'reykjavik' | 'tokyo' | 'dubai' | 'paris' | 'newyork'
 
 type Roof = 'flat' | 'pitched' | 'mansard'
 
 interface SkylineOpts {
   par: number
-  kind: 'ridge' | 'buildings'
+  kind: 'ridge' | 'buildings' | 'peaks' | 'hills' | 'mesa'
+  count?: number
+  snow?: boolean
+  treeColors?: string[]
+  treeSize?: number
+  treeDensity?: number
+  strata?: string
   seed: number
   color: string
   // ridge
@@ -28,7 +35,7 @@ interface SkylineOpts {
   neon?: string[]
 }
 
-type Landmark = 'church' | 'fuji' | 'tokyoTower' | 'burj' | 'sail' | 'eiffel' | 'empire'
+type Landmark = 'cranes' | 'church' | 'fuji' | 'tokyoTower' | 'burj' | 'sail' | 'eiffel' | 'empire'
 
 export interface Theme {
   id: ThemeId
@@ -45,6 +52,14 @@ export interface Theme {
   lane: string
   stars: number
   aurora: boolean
+  /** Number of lanes painted on the road (default 3). */
+  lanes?: number
+  /** Different ground colours for the left of the road, e.g. the sea. */
+  groundLeft?: [string, string]
+  clouds?: boolean
+  daylight?: boolean
+  /** Set to false for closed circuits with no everyday traffic. */
+  traffic?: boolean
   weather: Weather
   /** rgb + alpha of the light sheen down the middle of the road (wet streets reflect more). */
   sheen: string
@@ -54,7 +69,164 @@ export interface Theme {
   landmarks: Array<{ kind: Landmark; x: number; layer: number; scale: number }>
 }
 
-export const THEMES: Theme[] = [
+const ALL_THEMES: Theme[] = [
+  {
+    id: 'alps',
+    city: 'Alpine Circuit',
+    weather: 'none',
+    sheen: '255,230,210,0.08',
+    gantry: '#ffffff',
+    sky: ['#3f78c4', '#9db6dc', '#f7b9a2'],
+    fog: '#c9b9cb',
+    fogRgb: '201,185,203',
+    groundA: '#5e9438',
+    groundB: '#538a31',
+    roadA: '#4b4e56',
+    roadB: '#52555d',
+    rumbleA: '#d63a2f',
+    rumbleB: '#f6f6f6',
+    lane: '#ffffff',
+    stars: 0,
+    aurora: false,
+    clouds: true,
+    daylight: true,
+    traffic: false,
+    sun: { x: 0.8, y: 0.78, r: 40, core: '#fff2d6', glow: 'rgba(255,186,140,' },
+    layers: [
+      { par: 0.07, kind: 'peaks', seed: 61, color: '#6c86b3', amp: 250, count: 6, snow: true },
+      { par: 0.16, kind: 'peaks', seed: 62, color: '#4f7a8c', amp: 150, count: 8 },
+      { par: 0.3, kind: 'hills', seed: 63, color: '#4f8a34', amp: 130, base: 20, freq: [1, 3, 8], treeColors: ['#2f6f2a', '#3d8a2a', '#2a5f27'], treeSize: 8, treeDensity: 1.2 },
+      { par: 0.55, kind: 'hills', seed: 64, color: '#5c9a3a', amp: 70, base: 4, freq: [2, 4, 7], treeColors: ['#3d8a2a', '#5fb23a', '#2f6f2a'], treeSize: 13, treeDensity: 0.7 },
+    ],
+    landmarks: [],
+  },
+  {
+    id: 'canyon',
+    city: 'Red Canyon',
+    weather: 'none',
+    sheen: '255,220,170,0.08',
+    gantry: '#ffd23f',
+    sky: ['#2d74cf', '#8fb8e6', '#ffd9a8'],
+    fog: '#ebbf92',
+    fogRgb: '235,191,146',
+    groundA: '#d9a064',
+    groundB: '#cc9358',
+    roadA: '#4b4a50',
+    roadB: '#525157',
+    rumbleA: '#d63a2f',
+    rumbleB: '#f4f1ea',
+    lane: '#ffd23f',
+    stars: 0,
+    aurora: false,
+    clouds: true,
+    daylight: true,
+    sun: { x: 0.26, y: 0.62, r: 46, core: '#fff6d0', glow: 'rgba(255,190,110,' },
+    layers: [
+      { par: 0.08, kind: 'mesa', seed: 71, color: '#c27a52', amp: 150, count: 6, strata: 'rgba(255,225,190,0.16)' },
+      { par: 0.2, kind: 'mesa', seed: 72, color: '#a85d3f', amp: 190, count: 5, strata: 'rgba(255,205,160,0.15)' },
+      { par: 0.5, kind: 'ridge', seed: 73, color: '#8d4a33', amp: 60, base: 4, freq: [3, 7, 15] },
+    ],
+    landmarks: [],
+  },
+  {
+    id: 'autumn',
+    city: 'Autumn Valley',
+    weather: 'leaves',
+    sheen: '255,226,180,0.08',
+    gantry: '#f5c26b',
+    sky: ['#5b8fd0', '#e7bfa0', '#ffe2b8'],
+    fog: '#e9cba6',
+    fogRgb: '233,203,166',
+    groundA: '#8f7a3a',
+    groundB: '#836f33',
+    roadA: '#403f45',
+    roadB: '#47464c',
+    rumbleA: '#d96a2b',
+    rumbleB: '#f4f1e8',
+    lane: '#f1e6b8',
+    stars: 0,
+    aurora: false,
+    clouds: true,
+    daylight: true,
+    sun: { x: 0.2, y: 0.82, r: 44, core: '#fff0c8', glow: 'rgba(255,170,90,' },
+    layers: [
+      { par: 0.07, kind: 'hills', seed: 81, color: '#9a8bb0', amp: 160, base: 40, freq: [1, 3, 6] },
+      { par: 0.2, kind: 'hills', seed: 82, color: '#a0693a', amp: 120, base: 20, freq: [2, 4, 9], treeColors: ['#d9662a', '#e8a23a', '#b8441f', '#c98a2a'], treeSize: 8, treeDensity: 1.4 },
+      { par: 0.5, kind: 'hills', seed: 83, color: '#7a5a2a', amp: 70, base: 4, freq: [2, 5, 8], treeColors: ['#e0672a', '#f0b13a', '#c24a1f', '#d99a2a'], treeSize: 14, treeDensity: 0.8 },
+    ],
+    landmarks: [],
+  },
+  {
+    id: 'tropic',
+    city: 'Tropic Isle',
+    weather: 'none',
+    sheen: '255,255,255,0.1',
+    gantry: '#ffffff',
+    sky: ['#1b86de', '#68c4f0', '#dcf4ff'],
+    fog: '#bfe6f0',
+    fogRgb: '191,230,240',
+    groundA: '#e8d49a',
+    groundB: '#ddc88c',
+    groundLeft: ['#14b4c4', '#10a6b6'],
+    roadA: '#3c3f46',
+    roadB: '#43464d',
+    rumbleA: '#ff7a3d',
+    rumbleB: '#f6f6f6',
+    lane: '#ffffff',
+    stars: 0,
+    aurora: false,
+    clouds: true,
+    daylight: true,
+    sun: { x: 0.55, y: 0.32, r: 36, core: '#ffffff', glow: 'rgba(255,255,220,' },
+    layers: [
+      { par: 0.07, kind: 'peaks', seed: 91, color: '#3a8a60', amp: 190, count: 5 },
+      { par: 0.2, kind: 'hills', seed: 92, color: '#2f8f4c', amp: 110, base: 14, freq: [2, 4, 9], treeColors: ['#1f7a3a', '#2f9a48', '#3aa85a'], treeSize: 8, treeDensity: 1.1 },
+      { par: 0.5, kind: 'hills', seed: 93, color: '#3da655', amp: 50, base: 2, freq: [3, 5, 8], treeColors: ['#2f9a48', '#58b865', '#e8c44a'], treeSize: 12, treeDensity: 0.6 },
+    ],
+    landmarks: [],
+  },
+  {
+    id: 'harbor',
+    city: 'Seaport',
+    weather: 'none',
+    sheen: '255,255,255,0.1',
+    gantry: '#ffd23f',
+    sky: ['#2f80d8', '#7fbdf0', '#e3f3ff'],
+    fog: '#bcd8f0',
+    fogRgb: '188,216,240',
+    groundA: '#a6adb5',
+    groundB: '#9aa2ab',
+    groundLeft: ['#2f8fd0', '#2784c4'],
+    roadA: '#3b3f48',
+    roadB: '#42464f',
+    rumbleA: '#d63a2f',
+    rumbleB: '#f6f6f6',
+    lane: '#ffffff',
+    stars: 0,
+    aurora: false,
+    lanes: 4,
+    clouds: true,
+    daylight: true,
+    sun: { x: 0.72, y: 0.5, r: 38, core: '#ffffff', glow: 'rgba(255,255,225,' },
+    layers: [
+      {
+        par: 0.08, kind: 'buildings', seed: 51, color: '#9fbad6', minW: 20, maxW: 44, minH: 40, maxH: 120, gap: 3,
+        bodies: ['#a9c3de', '#9fbad6', '#b4cbe3'], windows: ['#eaf4ff'], density: 0.14, roof: 'flat',
+      },
+      {
+        par: 0.22, kind: 'buildings', seed: 52, color: '#6f7d8e', minW: 34, maxW: 74, minH: 24, maxH: 78, gap: 2,
+        bodies: ['#d9534f', '#2f6fb5', '#e8a33a', '#3aa56b', '#8a5cc2', '#e6e8ea'], roof: 'flat',
+      },
+      {
+        par: 0.5, kind: 'buildings', seed: 53, color: '#5d6672', minW: 40, maxW: 90, minH: 18, maxH: 50, gap: 6,
+        bodies: ['#c4cbd4', '#e2e6ea', '#d9534f', '#2f6fb5', '#e8a33a'], roof: 'flat',
+      },
+    ],
+    landmarks: [
+      { kind: 'cranes', x: 520, layer: 1, scale: 1 },
+      { kind: 'cranes', x: 1400, layer: 1, scale: 0.8 },
+    ],
+  },
   {
     id: 'reykjavik',
     weather: 'snow',
@@ -228,6 +400,10 @@ export const THEMES: Theme[] = [
   },
 ]
 
+// Race order: bright and dark cities alternate so no two races feel the same.
+const ORDER: ThemeId[] = ['harbor', 'alps', 'tokyo', 'canyon', 'tropic', 'reykjavik', 'autumn', 'paris', 'dubai', 'newyork']
+export const THEMES: Theme[] = ORDER.map((id) => ALL_THEMES.find((t) => t.id === id) as Theme)
+
 const PERIOD = 1920
 const LAYER_H = 380
 
@@ -339,6 +515,31 @@ function paintLandmark(ctx: CanvasRenderingContext2D, kind: Landmark, x: number,
   ctx.translate(x, B)
   ctx.scale(s, s)
   switch (kind) {
+    case 'cranes': {
+      // Quayside gantry crane: legs, a long boom, and a hanging container.
+      ctx.fillStyle = '#e8a91a'
+      ctx.fillRect(-46, -170, 8, 170)
+      ctx.fillRect(34, -170, 8, 170)
+      ctx.fillRect(-52, -176, 100, 10)
+      ctx.fillRect(-120, -196, 220, 8)
+      ctx.fillRect(-124, -212, 6, 24)
+      ctx.strokeStyle = '#c98a10'
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      for (let i = 0; i < 6; i++) {
+        ctx.moveTo(-46 + i * 17, -170)
+        ctx.lineTo(-37 + i * 17, -128)
+      }
+      ctx.stroke()
+      ctx.strokeStyle = '#3b4252'
+      ctx.beginPath()
+      ctx.moveTo(-70, -188)
+      ctx.lineTo(-70, -130)
+      ctx.stroke()
+      ctx.fillStyle = '#d9534f'
+      ctx.fillRect(-84, -130, 28, 14)
+      break
+    }
     case 'church': {
       ctx.fillStyle = '#0f2540'
       ctx.beginPath()
@@ -496,12 +697,48 @@ export function getLayers(theme: Theme): BuiltLayer[] {
     const ctx = canvas?.getContext('2d')
     if (!canvas || !ctx) return
     if (o.kind === 'ridge') paintRidge(ctx, o)
+    else if (o.kind === 'peaks') paintPeaks(ctx, o)
+    else if (o.kind === 'hills') paintHills(ctx, o)
+    else if (o.kind === 'mesa') paintMesas(ctx, o)
     else paintBuildings(ctx, o)
     for (const lm of theme.landmarks) if (lm.layer === i) paintLandmark(ctx, lm.kind, lm.x, lm.scale)
     built.push({ canvas, par: o.par })
   })
   cache.set(theme.id, built)
   return built
+}
+
+let cloudCanvas: HTMLCanvasElement | null = null
+
+function getClouds() {
+  if (cloudCanvas || typeof document === 'undefined') return cloudCanvas
+  const c = document.createElement('canvas')
+  c.width = PERIOD
+  c.height = 220
+  const g = c.getContext('2d')
+  if (!g) return null
+  const r = rng(77)
+  for (let i = 0; i < 9; i++) {
+    const cx = (i + 0.3 + r() * 0.4) * (PERIOD / 9)
+    const cy = 50 + r() * 110
+    const scale = 0.7 + r() * 0.9
+    for (const dx of [0, -PERIOD]) {
+      g.save()
+      g.translate(cx + dx, cy)
+      g.scale(scale, scale)
+      g.fillStyle = 'rgba(255,255,255,0.92)'
+      for (const [ox, oy, rad] of [[0, 0, 34], [38, 8, 26], [-40, 10, 28], [74, 16, 20], [-72, 18, 20], [8, 16, 30]]) {
+        g.beginPath()
+        g.arc(ox, oy, rad, 0, Math.PI * 2)
+        g.fill()
+      }
+      g.fillStyle = 'rgba(190,210,235,0.5)'
+      g.fillRect(-90, 28, 190, 10)
+      g.restore()
+    }
+  }
+  cloudCanvas = c
+  return c
 }
 
 let auroraCanvas: HTMLCanvasElement | null = null
@@ -579,6 +816,15 @@ export function drawBackdrop(ctx: CanvasRenderingContext2D, theme: Theme, w: num
     ctx.beginPath()
     ctx.arc(sx, sy, theme.sun.r, 0, Math.PI * 2)
     ctx.fill()
+  }
+
+  if (theme.clouds) {
+    const clouds = getClouds()
+    if (clouds) {
+      const x0 = -((((offset * 0.04 + t * 6) % PERIOD) + PERIOD) % PERIOD)
+      ctx.drawImage(clouds, x0, 18)
+      ctx.drawImage(clouds, x0 + PERIOD, 18)
+    }
   }
 
   if (theme.aurora) drawAurora(ctx, w, horizon, offset, t)

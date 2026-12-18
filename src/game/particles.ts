@@ -121,7 +121,7 @@ export class Particles {
   }
 }
 
-export type Weather = 'none' | 'snow' | 'rain'
+export type Weather = 'none' | 'snow' | 'rain' | 'leaves'
 
 // Weather is drawn as plain streaks and flakes, cheap enough to run on every frame.
 export function drawWeather(ctx: CanvasRenderingContext2D, kind: Weather, w: number, h: number, t: number, speed: number) {
@@ -140,6 +140,19 @@ export function drawWeather(ctx: CanvasRenderingContext2D, kind: Weather, w: num
       ctx.lineTo(x - 6 - speed * 6, y + 18 + speed * 10)
     }
     ctx.stroke()
+  } else if (kind === 'leaves') {
+    const palette = ['rgba(224,103,42,0.9)', 'rgba(240,177,58,0.9)', 'rgba(194,74,31,0.9)']
+    for (let i = 0; i < 40; i++) {
+      const fall = 50 + (i % 5) * 26
+      const x = (((i * 163.7 + Math.sin(t * 1.3 + i) * 40 - t * (30 + speed * 160)) % w) + w) % w
+      const y = (((i * 77.3 + t * fall) % h) + h) % h
+      ctx.fillStyle = palette[i % 3]
+      ctx.save()
+      ctx.translate(x, y)
+      ctx.rotate(t * 2 + i)
+      ctx.fillRect(-3, -2, 6, 4)
+      ctx.restore()
+    }
   } else {
     ctx.fillStyle = 'rgba(240,248,255,0.8)'
     for (let i = 0; i < count; i++) {

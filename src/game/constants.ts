@@ -23,11 +23,11 @@ export const FOV = 100
 export const CAMERA_DEPTH = 1 / Math.tan(((FOV / 2) * Math.PI) / 180)
 export const PLAYER_Z = CAMERA_HEIGHT * CAMERA_DEPTH
 export const DRAW_DISTANCE = 280
-export const CAR_SCALE = 1.6
+export const CAR_SCALE = 1.45
 export const FOG_DENSITY = 5
 
 // Collision sizes
 export const CAR_HALF_LEN = 80
-export const CAR_HALF_WIDTH = 0.105
+export const CAR_HALF_WIDTH = 0.1
 export const CAR_GAP = 190 // minimum bumper-to-bumper distance between cars
-export const CAR_LATERAL = 0.21
+export const CAR_LATERAL = 0.2

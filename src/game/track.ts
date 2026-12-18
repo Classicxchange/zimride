@@ -14,7 +14,7 @@ export const SOLID_HALF: Record<SpriteKind, number> = {
   pineTall: 0.275,
   crystal: 0.13,
   lamp: 0.05,
-  block: 0.275,
+  block: 0.16,
   shard: 0,
   rail: 0,
 }
@@ -71,6 +71,92 @@ function makePoint(y: number, z: number): Point {
 const START: Piece = [MED, MED, MED, NONE, NONE]
 
 const LAYOUTS: Record<ThemeId, Piece[]> = {
+  // Alpine Circuit: a flowing mountain race circuit with a fast straight and a hairpin.
+  alps: [
+    START,
+    [MED, MED, MED, EASY, LOW],
+    [SHORT, MED, SHORT, -MID, NONE],
+    [MED, LONG, MED, NONE, HIGH],
+    [SHORT, SHORT, SHORT, HARD, -LOW],
+    [MED, MED, MED, -EASY, -HIGH],
+    [SHORT, MED, SHORT, MID, LOW],
+    [MED, SHORT, MED, -HARD, NONE],
+    [SHORT, LONG, SHORT, EASY, -LOW],
+    [SHORT, SHORT, SHORT, -MID, LOW],
+    [MED, LONG, MED, NONE, HIGH],
+    [SHORT, MED, SHORT, HARD, -HIGH],
+    [MED, MED, MED, -EASY, NONE],
+    [SHORT, LONG, SHORT, MID, LOW],
+    [MED, SHORT, MED, -MID, -LOW],
+    [MED, MED, MED, NONE, NONE],
+  ],
+  // Red Canyon: huge crests and wide desert bends.
+  canyon: [
+    START,
+    [MED, LONG, MED, EASY, HIGH],
+    [MED, MED, MED, -MID, -HIGH],
+    [SHORT, LONG, SHORT, NONE, LOW],
+    [MED, SHORT, MED, HARD, -LOW],
+    [MED, LONG, MED, -EASY, HIGH],
+    [SHORT, MED, SHORT, MID, -HIGH],
+    [MED, LONG, MED, NONE, NONE],
+    [SHORT, SHORT, SHORT, -HARD, LOW],
+    [MED, LONG, MED, MID, LOW],
+    [SHORT, MED, SHORT, -HARD, -LOW],
+    [MED, LONG, MED, NONE, HIGH],
+    [MED, SHORT, MED, EASY, -HIGH],
+    [MED, MED, MED, NONE, -LOW],
+  ],
+  // Autumn Valley: a curly forest road over small hills.
+  autumn: [
+    START,
+    [MED, MED, MED, MID, LOW],
+    [SHORT, MED, SHORT, -MID, -LOW],
+    [MED, SHORT, MED, EASY, LOW],
+    [SHORT, SHORT, SHORT, -HARD, NONE],
+    [MED, MED, MED, MID, -LOW],
+    [SHORT, LONG, SHORT, NONE, LOW],
+    [MED, SHORT, MED, -EASY, -LOW],
+    [SHORT, MED, SHORT, HARD, NONE],
+    [SHORT, MED, SHORT, -MID, LOW],
+    [MED, SHORT, MED, HARD, -LOW],
+    [SHORT, LONG, SHORT, EASY, NONE],
+    [MED, MED, MED, -HARD, LOW],
+    [SHORT, MED, SHORT, MID, -LOW],
+    [MED, LONG, MED, NONE, NONE],
+    [MED, MED, MED, NONE, NONE],
+  ],
+  // Tropic Isle: a sweeping coast road with a headland climb.
+  tropic: [
+    START,
+    [MED, LONG, MED, EASY, NONE],
+    [MED, MED, MED, -MID, LOW],
+    [MED, LONG, MED, NONE, -LOW],
+    [SHORT, MED, SHORT, MID, NONE],
+    [MED, MED, MED, -EASY, HIGH],
+    [MED, SHORT, MED, EASY, -HIGH],
+    [MED, LONG, MED, -MID, LOW],
+    [MED, MED, MED, EASY, -LOW],
+    [SHORT, LONG, SHORT, -EASY, NONE],
+    [MED, LONG, MED, MID, HIGH],
+    [MED, SHORT, MED, -MID, -HIGH],
+    [MED, LONG, MED, NONE, NONE],
+    [MED, LONG, MED, NONE, NONE],
+  ],
+  // Seaport: a wide coastal highway with sweeping bends and one big bridge crest.
+  harbor: [
+    START,
+    [MED, LONG, MED, NONE, LOW],
+    [MED, MED, MED, EASY, NONE],
+    [MED, LONG, MED, NONE, HIGH],
+    [MED, SHORT, MED, -EASY, -HIGH],
+    [MED, LONG, MED, NONE, NONE],
+    [MED, MED, MED, MID, LOW],
+    [MED, MED, MED, -MID, -LOW],
+    [MED, LONG, MED, NONE, NONE],
+    [SHORT, MED, SHORT, EASY, NONE],
+    [MED, LONG, MED, NONE, NONE],
+  ],
   reykjavik: [
     START,
     [SHORT, SHORT, SHORT, EASY, LOW],
@@ -157,7 +243,7 @@ const LAYOUTS: Record<ThemeId, Piece[]> = {
   ],
 }
 
-const THEME_SEED: Record<ThemeId, number> = { reykjavik: 7, tokyo: 19, dubai: 31, paris: 43, newyork: 59 }
+const THEME_SEED: Record<ThemeId, number> = { alps: 83, canyon: 97, autumn: 101, tropic: 113, harbor: 71, reykjavik: 7, tokyo: 19, dubai: 31, paris: 43, newyork: 59 }
 
 export interface Track {
   id: ThemeId
@@ -242,7 +328,7 @@ export function buildTrack(id: ThemeId = 'reykjavik'): Track {
     while (at < n + 140 && !calm(at)) at++
     if (!calm(at)) continue
     if (m % 3 === 0) {
-      segments[at].sprites.push({ kind: 'block', offset: -0.62 }, { kind: 'block', offset: 0.62 })
+      segments[at].sprites.push({ kind: 'block', offset: -0.6 }, { kind: 'block', offset: 0.6 })
     } else {
       segments[at].sprites.push({ kind: 'block', offset: (m % 2 ? -1 : 1) * (0.15 + rand() * 0.5) })
     }
@@ -250,7 +336,7 @@ export function buildTrack(id: ThemeId = 'reykjavik'): Track {
 
   // Guardrails line the bends (scenery only: you can drive through them).
   for (let n = 12; n < total - 6; n += 2) {
-    if (Math.abs(segments[n].curve) >= 2.2) segments[n].sprites.push({ kind: 'rail', offset: -1.14 }, { kind: 'rail', offset: 1.14 })
+    if (id === 'alps' || Math.abs(segments[n].curve) >= 2.2) segments[n].sprites.push({ kind: 'rail', offset: -1.14 }, { kind: 'rail', offset: 1.14 })
   }
 
   // Speed pads: painted chevrons that kick you forward.

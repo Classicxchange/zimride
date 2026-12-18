@@ -9,7 +9,9 @@ import {
 } from './constants'
 import { drawCar } from './draw-car'
 import type { Rival } from './rivals'
+import { drawVehicle } from './draw-vehicles'
 import { drawSprite } from './scenery'
+import type { Vehicle } from './traffic'
 import { drawBackdrop, type Theme } from './themes'
 import { drawWeather, type Particles } from './particles'
 import { LANES, ROAD_WIDTH, SEGMENT_LENGTH, type Segment, type Track } from './track'
@@ -35,6 +37,7 @@ export interface View {
   skyOffset: number
   clock: number
   rivals: Rival[]
+  traffic: Vehicle[]
   theme: Theme
 }
 
@@ -80,6 +83,16 @@ export function renderScene(ctx: CanvasRenderingContext2D, track: Track, v: View
     else carsBySeg.set(idx, [r])
   }
 
+  const trafficBySeg = new Map<number, Vehicle[]>()
+  for (const t of v.traffic) {
+    const z = (((t.dist + PLAYER_Z) % length) + length) % length
+    const idx = Math.floor(z / SEGMENT_LENGTH)
+    const list = trafficBySeg.get(idx)
+    if (list) list.push(t)
+    else trafficBySeg.set(idx, [t])
+  }
+  const lanes = v.theme.lanes ?? LANES
+
   ctx.save()
   if (v.shake > 0) ctx.translate((Math.random() - 0.5) * 14 * v.shake, (Math.random() - 0.5) * 10 * v.shake)
 
@@ -110,6 +123,10 @@ export function renderScene(ctx: CanvasRenderingContext2D, track: Track, v: View
     const start = seg.index < 2
     ctx.fillStyle = seg.dark ? v.theme.groundB : v.theme.groundA
     ctx.fillRect(0, s2.y, WIDTH, s1.y - s2.y)
+    if (v.theme.groundLeft) {
+      ctx.fillStyle = seg.dark ? v.theme.groundLeft[1] : v.theme.groundLeft[0]
+      ctx.fillRect(0, s2.y, Math.round((s1.x + s2.x) / 2), s1.y - s2.y)
+    }
 
     // Far road is drawn plainly: a ground band, the road, and fog.
     if (n > 110) {
@@ -123,8 +140,8 @@ export function renderScene(ctx: CanvasRenderingContext2D, track: Track, v: View
       continue
     }
 
-    const r1 = s1.w / Math.max(6, 2 * LANES)
-    const r2 = s2.w / Math.max(6, 2 * LANES)
+    const r1 = s1.w / Math.max(6, 2 * lanes)
+    const r2 = s2.w / Math.max(6, 2 * lanes)
     const rumble = seg.dark ? v.theme.rumbleA : v.theme.rumbleB
     polygon(ctx, [s1.x - s1.w - r1, s1.y, s1.x - s1.w, s1.y, s2.x - s2.w, s2.y, s2.x - s2.w - r2, s2.y], rumble)
     polygon(ctx, [s1.x + s1.w + r1, s1.y, s1.x + s1.w, s1.y, s2.x + s2.w, s2.y, s2.x + s2.w + r2, s2.y], rumble)
@@ -132,13 +149,13 @@ export function renderScene(ctx: CanvasRenderingContext2D, track: Track, v: View
     polygon(ctx, [s1.x - s1.w, s1.y, s1.x + s1.w, s1.y, s2.x + s2.w, s2.y, s2.x - s2.w, s2.y], roadColor)
 
     if (!seg.dark && !start) {
-      const lw1 = (s1.w * 2) / LANES
-      const lw2 = (s2.w * 2) / LANES
-      const l1 = s1.w / Math.max(32, 8 * LANES)
-      const l2 = s2.w / Math.max(32, 8 * LANES)
+      const lw1 = (s1.w * 2) / lanes
+      const lw2 = (s2.w * 2) / lanes
+      const l1 = s1.w / Math.max(32, 8 * lanes)
+      const l2 = s2.w / Math.max(32, 8 * lanes)
       let lx1 = s1.x - s1.w + lw1
       let lx2 = s2.x - s2.w + lw2
-      for (let lane = 1; lane < LANES; lane++, lx1 += lw1, lx2 += lw2) {
+      for (let lane = 1; lane < lanes; lane++, lx1 += lw1, lx2 += lw2) {
         polygon(ctx, [lx1 - l1 / 2, s1.y, lx1 + l1 / 2, s1.y, lx2 + l2 / 2, s2.y, lx2 - l2 / 2, s2.y], v.theme.lane)
       }
     }
@@ -266,6 +283,20 @@ export function renderScene(ctx: CanvasRenderingContext2D, track: Track, v: View
       }
     }
 
+    const traffic = trafficBySeg.get(seg.index)
+    if (traffic) {
+      for (const t of traffic) {
+        const z = (((t.dist + PLAYER_Z) % length) + length) % length
+        const pct = (z % SEGMENT_LENGTH) / SEGMENT_LENGTH
+        const csc = lerp(seg.p1.screen.scale, seg.p2.screen.scale, pct)
+        const cx = lerp(seg.p1.screen.x, seg.p2.screen.x, pct) + (csc * t.x * ROAD_WIDTH * WIDTH) / 2
+        const cy = lerp(seg.p1.screen.y, seg.p2.screen.y, pct)
+        begin()
+        drawVehicle(ctx, t, cx, cy, ((csc * WIDTH) / 2) * CAR_SCALE, v.clock)
+        end()
+      }
+    }
+
     if (seg.index === track.gateIndex) drawGate(ctx, seg, ppu, clipY, v.theme.lane)
     else if (gantrySet(track).has(seg.index)) drawGantry(ctx, seg, ppu, clipY, v.theme, track)
   }
@@ -283,6 +314,15 @@ export function renderScene(ctx: CanvasRenderingContext2D, track: Track, v: View
       ctx.lineTo(WIDTH / 2 + Math.cos(a) * r1 * 1.5, HEIGHT / 2 + Math.sin(a) * r1)
       ctx.stroke()
     }
+  }
+
+  // Speed blur: re-draw the scene slightly enlarged and faint, so the edges streak.
+  const speedPct = Math.abs(v.speed) / v.maxSpeed
+  if (ctx.canvas && (speedPct > 0.8 || v.boostLevel > 0.2)) {
+    const k = 0.012 + Math.min(1, v.boostLevel) * 0.022
+    ctx.globalAlpha = 0.11 + Math.min(1, v.boostLevel) * 0.14
+    ctx.drawImage(ctx.canvas, -WIDTH * k, -HEIGHT * k, WIDTH * (1 + 2 * k), HEIGHT * (1 + 2 * k))
+    ctx.globalAlpha = 1
   }
 
   drawWeather(ctx, v.theme.weather, WIDTH, HEIGHT, v.clock, Math.abs(v.speed) / v.maxSpeed)
@@ -322,7 +362,32 @@ export function renderScene(ctx: CanvasRenderingContext2D, track: Track, v: View
 
   ctx.restore()
 
-  drawVignette(ctx, 0.55 + v.boostLevel * 0.2)
+  drawGlare(ctx, v.theme, v.skyOffset)
+  drawVignette(ctx, (v.theme.daylight ? 0.34 : 0.55) + v.boostLevel * 0.2)
+}
+
+// Sunlight bloom and a few lens-flare discs, for the bright daytime cities.
+function drawGlare(ctx: CanvasRenderingContext2D, theme: Theme, offset: number) {
+  const sun = theme.sun
+  if (!sun || !theme.daylight) return
+  const sx = sun.x * WIDTH - ((offset * 0.03) % 40)
+  const sy = sun.y * (HEIGHT / 2 + 10)
+  ctx.save()
+  ctx.globalCompositeOperation = 'lighter'
+  const g = ctx.createRadialGradient(sx, sy, 4, sx, sy, 380)
+  g.addColorStop(0, 'rgba(255,248,210,0.42)')
+  g.addColorStop(1, 'rgba(255,248,210,0)')
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, WIDTH, HEIGHT)
+  for (const [t, r, a] of [[0.35, 16, 0.1], [0.58, 30, 0.07], [0.82, 12, 0.12], [1.1, 24, 0.06]] as const) {
+    const fx = sx + (WIDTH / 2 - sx) * t
+    const fy = sy + (HEIGHT * 0.72 - sy) * t
+    ctx.fillStyle = `rgba(255,236,190,${a})`
+    ctx.beginPath()
+    ctx.arc(fx, fy, r, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  ctx.restore()
 }
 
 let vignette: HTMLCanvasElement | null = null

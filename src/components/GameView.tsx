@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, ChevronsDown, Flame, Minimize2, Play, RotateCcw, Trophy } from 'lucide-react'
-import { Engine, FIELD_SIZE, HEIGHT, LAPS, WIDTH, type Input, type Snapshot } from '@/game/engine'
-import { formatLap } from '@/lib/format'
+import { ArrowLeft, ArrowRight, ChevronsDown, Flame, LogOut } from 'lucide-react'
+import { Engine, FIELD_SIZE, type Input, type Snapshot } from '@/game/engine'
 import { Tilt, type TiltStatus } from '@/lib/tilt'
 import { Hud } from './Hud'
+import { LapBoardPanel } from './LapBoardPanel'
+import { MainMenu, type SheetName } from './MainMenu'
+import { ResultsPanel } from './ResultsPanel'
+import { Sheet } from './Sheet'
+import { ControlsContent, RecordsContent } from './SheetContents'
 
 type HeldKey = Exclude<keyof Input, 'steer'>
 
@@ -41,21 +45,38 @@ const INITIAL: Snapshot = {
   outline: [],
   outlineAspect: 1,
   padActive: false,
-  city: 'Reykjavik',
-  nextCity: 'Reykjavik',
-}
-
-const placeLabel = (n: number) => {
-  const v = n % 100
-  const suffix = ['th', 'st', 'nd', 'rd'][(v - 20) % 10] || ['th', 'st', 'nd', 'rd'][v] || 'th'
-  return `${n}${suffix}`
+  cityId: 'harbor',
+  cityIndex: 0,
+  cityCount: 10,
+  stats: { km: 0, tech: 0.3, hills: 0.3, traffic: true, lanes: 3, weather: 'none' },
+  city: 'Seaport',
+  nextCity: 'Seaport',
 }
 
 type FsElement = HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void }
 type OrientationLock = ScreenOrientation & { lock?: (o: string) => Promise<void> }
 
-export function GameView({ onSnapshot }: { onSnapshot: (s: Snapshot) => void }) {
+const ROTATED: React.CSSProperties = {
+  position: 'fixed',
+  top: 0,
+  left: '100vw',
+  width: '100dvh',
+  height: '100dvw',
+  transformOrigin: '0 0',
+  transform: 'rotate(90deg)',
+}
+
+const SAFE_AREA: React.CSSProperties = {
+  position: 'absolute',
+  top: 0,
+  bottom: 0,
+  left: 'env(safe-area-inset-left)',
+  right: 'env(safe-area-inset-right)',
+}
+
+export function GameView() {
   const frameRef = useRef<HTMLDivElement>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const engineRef = useRef<Engine | null>(null)
   const nativeFs = useRef(false)
@@ -63,97 +84,24 @@ export function GameView({ onSnapshot }: { onSnapshot: (s: Snapshot) => void }) 
   const meterRef = useRef<HTMLDivElement>(null)
   const [tiltStatus, setTiltStatus] = useState<TiltStatus>('off')
   const [snap, setSnap] = useState<Snapshot>(INITIAL)
+  const [sheet, setSheet] = useState<SheetName | null>(null)
   const [coarse] = useState(() => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches)
-  // Phones open straight into the full-screen landscape game.
-  const [immersive, setImmersive] = useState(coarse)
+  const [fs, setFs] = useState(false)
   const [portrait, setPortrait] = useState(false)
 
+  // Phones always play full screen. Computers go full screen once a race starts.
+  const immersive = coarse || fs
+  const rotate = coarse && portrait
+
+  const phaseRef = useRef(snap.phase)
+  const sheetRef = useRef(sheet)
   useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const engine = new Engine(canvas)
-    engineRef.current = engine
-    let prevPhase = INITIAL.phase
-    engine.onSnapshot = (s) => {
-      setSnap(s)
-      // Whatever way the phone is held at GO becomes "straight ahead".
-      if (s.phase === 'racing' && prevPhase === 'countdown') tiltRef.current?.calibrate()
-      if (s.phase !== prevPhase || s.phase === 'finished') {
-        prevPhase = s.phase
-        onSnapshot(s)
-      }
-    }
-    engine.start()
-
-    const tilt = new Tilt()
-    tilt.onStatus = setTiltStatus
-    tilt.onSteer = (v) => {
-      engine.input.steer = v
-      if (meterRef.current) meterRef.current.style.transform = `translateX(${v * 44}px)`
-    }
-    tiltRef.current = tilt
-
-    const set = (e: KeyboardEvent, value: boolean) => {
-      const t = e.target as HTMLElement | null
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return
-      if (e.code === 'KeyN' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-        e.preventDefault()
-        if (value) engine.useNitro()
-        return
-      }
-      const key = KEYS[e.code]
-      if (!key) return
-      e.preventDefault()
-      engine.input[key] = value
-    }
-    const down = (e: KeyboardEvent) => set(e, true)
-    const up = (e: KeyboardEvent) => set(e, false)
-    window.addEventListener('keydown', down)
-    window.addEventListener('keyup', up)
-    return () => {
-      window.removeEventListener('keydown', down)
-      window.removeEventListener('keyup', up)
-      tilt.disable()
-      engine.stop()
-    }
-  }, [onSnapshot])
-
-  // Leave immersive mode when the browser exits native full screen (Esc, swipe, etc).
-  useEffect(() => {
-    const onChange = () => {
-      if (!document.fullscreenElement && nativeFs.current) {
-        nativeFs.current = false
-        if (!coarse) setImmersive(false)
-        try {
-          screen.orientation.unlock()
-        } catch {
-          /* not supported */
-        }
-      }
-    }
-    document.addEventListener('fullscreenchange', onChange)
-    return () => document.removeEventListener('fullscreenchange', onChange)
-  }, [coarse])
-
-  useEffect(() => {
-    const mq = window.matchMedia('(orientation: portrait)')
-    const update = () => setPortrait(mq.matches)
-    update()
-    mq.addEventListener('change', update)
-    return () => mq.removeEventListener('change', update)
-  }, [])
-
-  useEffect(() => {
-    if (!immersive) return
-    const prev = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      document.body.style.overflow = prev
-    }
-  }, [immersive])
+    phaseRef.current = snap.phase
+    sheetRef.current = sheet
+  }, [snap.phase, sheet])
 
   const enterFullscreen = useCallback(async () => {
-    setImmersive(true)
+    setFs(true)
     const el = frameRef.current as FsElement | null
     if (!el) return
     try {
@@ -174,20 +122,139 @@ export function GameView({ onSnapshot }: { onSnapshot: (s: Snapshot) => void }) 
     }
   }, [])
 
-  const exitFullscreen = useCallback(() => {
-    if (document.fullscreenElement) {
-      nativeFs.current = false
-      void document.exitFullscreen()
+  const leaveFullscreen = useCallback(() => {
+    nativeFs.current = false
+    if (document.fullscreenElement) void document.exitFullscreen()
+    setFs(false)
+    try {
+      screen.orientation.unlock()
+    } catch {
+      /* not supported */
     }
-    setImmersive(false)
   }, [])
 
   const startRace = useCallback(() => {
     // Must run inside the tap itself so iOS can show its motion-access prompt.
     if (coarse) void tiltRef.current?.enable()
-    if (!immersive) void enterFullscreen()
+    setSheet(null)
+    void enterFullscreen()
     engineRef.current?.begin()
-  }, [coarse, immersive, enterFullscreen])
+  }, [coarse, enterFullscreen])
+
+  const toMenu = useCallback(() => {
+    engineRef.current?.toMenu()
+    leaveFullscreen()
+  }, [leaveFullscreen])
+
+  const startRef = useRef(startRace)
+  const menuRef = useRef(toMenu)
+  useEffect(() => {
+    startRef.current = startRace
+    menuRef.current = toMenu
+  }, [startRace, toMenu])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const engine = new Engine(canvas)
+    engineRef.current = engine
+    let prevPhase = INITIAL.phase
+    engine.onSnapshot = (s) => {
+      setSnap(s)
+      // Whatever way the phone is held at GO becomes "straight ahead".
+      if (s.phase === 'racing' && prevPhase === 'countdown') tiltRef.current?.calibrate()
+      prevPhase = s.phase
+    }
+    engine.start()
+
+    const tilt = new Tilt()
+    tilt.onStatus = setTiltStatus
+    tilt.onSteer = (v) => {
+      engine.input.steer = v
+      if (meterRef.current) meterRef.current.style.transform = `translateX(${v * 44}px)`
+    }
+    tiltRef.current = tilt
+
+    const set = (e: KeyboardEvent, value: boolean) => {
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return
+      const phase = phaseRef.current
+
+      if (value && !sheetRef.current) {
+        if (phase === 'idle') {
+          if (e.code === 'Enter') {
+            e.preventDefault()
+            startRef.current()
+            return
+          }
+          if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+            e.preventDefault()
+            engine.selectCity(e.code === 'ArrowLeft' ? -1 : 1)
+            return
+          }
+        }
+        if (phase === 'finished' && e.code === 'Enter') {
+          e.preventDefault()
+          startRef.current()
+          return
+        }
+      }
+
+      if (phase === 'idle' || phase === 'finished') return
+      if (e.code === 'KeyN' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+        e.preventDefault()
+        if (value) engine.useNitro()
+        return
+      }
+      const key = KEYS[e.code]
+      if (!key) return
+      e.preventDefault()
+      engine.input[key] = value
+    }
+    const down = (e: KeyboardEvent) => set(e, true)
+    const up = (e: KeyboardEvent) => set(e, false)
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+      tilt.disable()
+      engine.stop()
+    }
+  }, [])
+
+  // The browser left native full screen (Esc, swipe): computers fall back to the windowed view.
+  useEffect(() => {
+    const onChange = () => {
+      if (!document.fullscreenElement && nativeFs.current) {
+        nativeFs.current = false
+        if (!coarse) setFs(false)
+      }
+    }
+    document.addEventListener('fullscreenchange', onChange)
+    return () => document.removeEventListener('fullscreenchange', onChange)
+  }, [coarse])
+
+  useEffect(() => {
+    const mq = window.matchMedia('(orientation: portrait)')
+    const update = () => setPortrait(mq.matches)
+    update()
+    mq.addEventListener('change', update)
+    return () => mq.removeEventListener('change', update)
+  }, [])
+
+  useEffect(() => {
+    if (tiltRef.current) tiltRef.current.contentRotated = rotate
+  }, [rotate])
+
+  useEffect(() => {
+    if (!immersive) return
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = prev
+    }
+  }, [immersive])
 
   const hold = (key: HeldKey) => {
     const release = () => {
@@ -204,7 +271,7 @@ export function GameView({ onSnapshot }: { onSnapshot: (s: Snapshot) => void }) 
     }
   }
 
-  // On phones the thruster fires while a finger rests anywhere on the screen (the Reverse button excepted).
+  // On phones the thruster fires while a finger rests anywhere on the screen (buttons excepted).
   const boostPointers = useRef(new Set<number>())
   const syncBoost = () => {
     if (engineRef.current) engineRef.current.input.boost = boostPointers.current.size > 0
@@ -213,97 +280,83 @@ export function GameView({ onSnapshot }: { onSnapshot: (s: Snapshot) => void }) 
     boostPointers.current.delete(e.pointerId)
     syncBoost()
   }
-  const stageHold = coarse
-    ? {
-        onPointerDown: (e: React.PointerEvent) => {
-          if ((e.target as HTMLElement).closest('button')) return
-          boostPointers.current.add(e.pointerId)
-          syncBoost()
-        },
-        onPointerUp: releaseBoost,
-        onPointerCancel: releaseBoost,
-        onPointerLeave: releaseBoost,
-      }
-    : {}
-
-  const bestOfRun = snap.lapTimes.length ? Math.min(...snap.lapTimes) : null
-  const racing = snap.phase === 'racing' || snap.phase === 'countdown'
-  const myStanding = snap.standings.findIndex((s) => s.you) + 1
-
-  const touchBtn =
-    'flex h-16 w-16 touch-none select-none items-center justify-center rounded-2xl border border-white/15 bg-white/10 text-xs font-bold active:bg-white/25'
-
-  // Held upright, a phone still shows the game sideways: the stage is turned a quarter turn to fill the screen.
-  const rotate = immersive && coarse && portrait
-  const innerStyle: React.CSSProperties | undefined = !immersive
-    ? undefined
-    : rotate
+  const stageHold =
+    coarse && (snap.phase === 'racing' || snap.phase === 'countdown')
       ? {
-          position: 'fixed',
-          top: 0,
-          left: '100vw',
-          width: '100dvh',
-          height: '100dvw',
-          transformOrigin: '0 0',
-          transform: 'rotate(90deg)',
-          containerType: 'size',
-          paddingLeft: 'env(safe-area-inset-top)',
-          paddingRight: 'env(safe-area-inset-bottom)',
+          onPointerDown: (e: React.PointerEvent) => {
+            if ((e.target as HTMLElement).closest('button')) return
+            boostPointers.current.add(e.pointerId)
+            syncBoost()
+          },
+          onPointerUp: releaseBoost,
+          onPointerCancel: releaseBoost,
+          onPointerLeave: releaseBoost,
         }
-      : {
-          position: 'absolute',
-          inset: 0,
-          containerType: 'size',
-          paddingLeft: 'env(safe-area-inset-left)',
-          paddingRight: 'env(safe-area-inset-right)',
-        }
+      : {}
 
+  // Tell the CSS how big the stage really is. Media queries look at the phone's screen,
+  // which is the wrong shape when the stage is drawn rotated on an upright phone.
   useEffect(() => {
-    if (tiltRef.current) tiltRef.current.contentRotated = rotate
-  }, [rotate])
+    const el = stageRef.current
+    if (!el) return
+    const apply = () => {
+      const w = el.clientWidth
+      const h = el.clientHeight
+      const tokens: string[] = []
+      if (w >= 640) tokens.push('sm')
+      if (w >= 768) tokens.push('md')
+      if (w >= 1024) tokens.push('lg')
+      if (h <= 520) tokens.push('short')
+      if (h >= 600) tokens.push('tall')
+      el.dataset.stage = tokens.join(' ') || 'xs'
+    }
+    apply()
+    const ro = new ResizeObserver(apply)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  const inRace = snap.phase === 'racing' || snap.phase === 'countdown'
+  const touchBtn =
+    'panel-quiet cut-sm flex h-16 w-16 touch-none select-none items-center justify-center text-xs font-bold active:bg-white/25'
+
+  const closeSheet = useCallback(() => setSheet(null), [])
 
   return (
     <div
       ref={frameRef}
-      className={
-        immersive
-          ? 'fixed inset-0 z-[100] bg-black'
-          : 'relative mx-auto w-full max-w-5xl overflow-hidden rounded-3xl border border-white/10 bg-[#050a1c] shadow-[0_30px_80px_-30px_rgba(60,160,255,0.35)]'
-      }
+      className={immersive ? 'fixed inset-0 z-[100] bg-black' : 'relative h-dvh min-h-[540px] w-full overflow-hidden bg-ink'}
     >
-      <div style={innerStyle} className={immersive ? 'flex items-center justify-center bg-black' : undefined}>
       <div
-        className={`${immersive ? 'relative aspect-video w-[min(100cqw,calc(100cqh*16/9))] overflow-hidden' : 'relative'} ${coarse ? 'touch-none select-none' : ''}`}
+        ref={stageRef}
+        style={rotate ? ROTATED : immersive ? SAFE_AREA : undefined}
+        className={`${rotate || immersive ? '' : 'absolute inset-0'} overflow-hidden bg-ink ${coarse ? 'touch-none select-none' : ''}`}
         {...stageHold}
       >
-        <canvas ref={canvasRef} width={WIDTH} height={HEIGHT} className="block aspect-video w-full" />
+        <canvas ref={canvasRef} width={960} height={540} className="absolute inset-0 h-full w-full object-cover object-bottom" />
         <Hud snap={snap} touch={coarse} />
 
-        {immersive && (
+        {inRace && (
           <button
-            onClick={exitFullscreen}
-            aria-label={coarse ? 'Menu' : 'Exit full screen'}
-            className="absolute left-1/2 top-3 flex min-h-[40px] -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/15 bg-[#050a1c]/75 px-3 text-xs font-medium text-sky-100/80 hover:bg-white/10 sm:top-5"
+            onClick={toMenu}
+            aria-label="Back to menu"
+            className="panel-quiet cut-sm absolute left-1/2 top-3 flex h-9 -translate-x-1/2 items-center gap-1.5 px-3 text-[11px] font-semibold uppercase tracking-[0.18em] text-steel transition hover:text-white tall:top-5"
           >
-            <Minimize2 size={14} /> {coarse ? 'Menu' : 'Exit full screen'}
+            <LogOut size={13} /> Menu
           </button>
         )}
 
         {snap.phase === 'countdown' && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <div key={snap.countdown} className="animate-pulse font-display text-8xl font-bold text-white drop-shadow-[0_0_30px_rgba(120,220,255,0.8)]">
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3">
+            <div
+              key={snap.countdown}
+              className="num animate-pulse text-[clamp(6rem,22vh,11rem)] leading-none text-white drop-shadow-[0_0_36px_rgba(198,255,61,0.7)]"
+            >
               {snap.countdown > 0 ? snap.countdown : 'GO'}
             </div>
-            <div className="absolute bottom-[22%] rounded-full border border-white/15 bg-[#050a1c]/75 px-4 py-1.5 text-xs font-medium uppercase tracking-[0.1em] text-sky-100">
-              Now racing in {snap.city}
+            <div className="cut-sm panel-quiet px-5 py-2 text-[11px] font-semibold uppercase tracking-[0.26em] text-steel">
+              {snap.city} · {FIELD_SIZE} cars
             </div>
-          </div>
-        )}
-
-        {coarse && racing && tiltStatus === 'active' && (
-          <div className="pointer-events-none absolute bottom-3 left-1/2 h-2.5 w-28 -translate-x-1/2 rounded-full bg-white/15 sm:bottom-5">
-            <div className="absolute left-1/2 top-[-3px] h-4 w-px bg-white/40" />
-            <div ref={meterRef} className="absolute left-1/2 top-0 -ml-1.5 h-2.5 w-3 rounded-full bg-[#c6ff3d] shadow-[0_0_8px_rgba(198,255,61,0.8)]" />
           </div>
         )}
 
@@ -314,118 +367,39 @@ export function GameView({ onSnapshot }: { onSnapshot: (s: Snapshot) => void }) 
               e.preventDefault()
               engineRef.current?.useNitro()
             }}
-            className="absolute left-3 top-1/2 flex h-[92px] w-[92px] -translate-y-1/2 animate-pulse touch-none select-none flex-col items-center justify-center gap-0.5 rounded-full border-2 border-cyan-200 bg-cyan-400/25 text-cyan-50 shadow-[0_0_28px_rgba(80,230,255,0.7)] active:scale-95 sm:left-5"
+            className="absolute left-3 top-1/2 flex h-[92px] w-[92px] -translate-y-1/2 animate-pulse touch-none select-none flex-col items-center justify-center gap-0.5 rounded-full border-2 border-cyan-200 bg-cyan-400/25 text-cyan-50 shadow-[0_0_28px_rgba(80,230,255,0.7)] active:scale-95 tall:left-5"
           >
             <Flame size={30} />
-            <span className="font-display text-xs font-bold uppercase tracking-[0.1em]">Nitro</span>
+            <span className="font-display text-xs font-bold uppercase italic tracking-[0.12em]">Nitro</span>
           </button>
         )}
 
-        {coarse && racing && (
+        {coarse && inRace && (
           <button
             aria-label="Reverse"
             {...hold('reverse')}
-            className="absolute right-3 top-1/2 flex h-[84px] w-[84px] -translate-y-1/2 touch-none select-none flex-col items-center justify-center gap-0.5 rounded-2xl border border-amber-300/50 bg-amber-400/15 text-amber-200 active:bg-amber-400/35 sm:right-5"
+            className="panel-quiet cut-sm absolute right-3 top-1/2 flex h-[84px] w-[84px] -translate-y-1/2 touch-none select-none flex-col items-center justify-center gap-0.5 text-amber-200 active:bg-amber-400/30 tall:right-5"
           >
             <ChevronsDown size={24} />
-            <span className="text-[10px] font-bold uppercase tracking-[0.08em]">Reverse</span>
+            <span className="font-display text-[10px] font-bold uppercase italic tracking-[0.12em]">Reverse</span>
           </button>
         )}
 
-        {snap.phase === 'idle' && (
-          <div className="absolute inset-0 flex items-center justify-center overflow-y-auto bg-[#050a1c]/55 p-4">
-            <div className="w-full max-w-md rounded-3xl border border-white/10 bg-[#0a1630]/90 p-6 text-center">
-              <div className="text-[11px] font-medium uppercase tracking-[0.1em] text-sky-200/70">{FIELD_SIZE} car grid</div>
-              <h1 className="mt-1 text-balance font-display text-4xl font-bold tracking-[-0.03em]">Zimride</h1>
-              <p className="mx-auto mt-2 max-w-xs text-pretty text-sm text-sky-100/70">
-                Race {FIELD_SIZE - 1} rivals over {LAPS} laps of an aurora-lit ice highway. The car drives itself and every race is in a new city. Ice blocks and cars are solid: hit one and reverse out. Trees and roadside objects are just scenery.
-              </p>
-              <button
-                onClick={startRace}
-                className="mt-5 inline-flex min-h-[48px] items-center gap-2 rounded-full bg-[#c6ff3d] px-7 font-display text-base font-bold text-[#0a1630] transition hover:brightness-105 active:scale-[0.98]"
-              >
-                <Play size={18} fill="currentColor" /> Start race
-              </button>
-              <div className="mt-3 text-xs text-sky-200/60">First stop: {snap.nextCity}. Plays full screen in landscape.</div>
-              {coarse && (
-                <div className="mt-2 text-xs text-sky-200/60">Tilt to steer · Hold the screen for the thruster · Tap Nitro when it appears · Reverse on the right</div>
-              )}
-              {!coarse && (
-                <div className="mt-2 text-xs text-sky-200/60">Left / Right steer · Up or Space thruster · Down reverse · N or Shift nitro</div>
-              )}
-              {snap.bestMs !== null && <div className="mt-1 text-xs tabular-nums text-sky-200/70">Your best lap in {snap.city} {formatLap(snap.bestMs)}</div>}
-            </div>
+        {coarse && inRace && tiltStatus === 'active' && (
+          <div className="pointer-events-none absolute bottom-3 left-1/2 h-2.5 w-28 -translate-x-1/2 bg-white/15 tall:bottom-5">
+            <div className="absolute left-1/2 top-[-3px] h-4 w-px bg-white/40" />
+            <div ref={meterRef} className="absolute left-1/2 top-0 -ml-1.5 h-2.5 w-3 bg-lime shadow-[0_0_8px_rgba(198,255,61,0.8)]" />
           </div>
         )}
 
-        {snap.phase === 'finished' && (
-          <div className="absolute inset-0 flex items-center justify-center overflow-y-auto bg-[#050a1c]/70 p-3">
-            <div className="w-full max-w-md rounded-3xl border border-white/10 bg-[#0a1630]/90 p-5">
-              <div className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.1em] text-[#c6ff3d]">
-                <Trophy size={14} /> Race complete · {snap.city}
-              </div>
-              <div className="mt-1 flex items-baseline gap-3">
-                <div className="font-display text-5xl font-bold tracking-[-0.03em]">{placeLabel(myStanding)}</div>
-                <div className="text-sm text-sky-200/70">
-                  of {FIELD_SIZE} · {formatLap(snap.totalMs)}
-                </div>
-              </div>
-
-              <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1">
-                {snap.standings.map((s, i) => (
-                  <div
-                    key={s.name}
-                    className={`flex items-center gap-2 rounded-lg px-2 py-1 text-xs ${s.you ? 'bg-[#c6ff3d]/15 font-semibold text-[#e4ff9c]' : 'bg-white/5 text-sky-100/80'}`}
-                  >
-                    <span className="w-4 tabular-nums text-sky-200/60">{i + 1}</span>
-                    <span className="h-2 w-2 rounded-full" style={{ background: s.color }} />
-                    <span className="truncate">{s.name}</span>
-                  </div>
-                ))}
-              </div>
-
-              <div className="mt-3 space-y-1">
-                {snap.lapTimes.map((t, i) => (
-                  <div
-                    key={i}
-                    className={`flex items-center justify-between rounded-lg px-3 py-1.5 text-xs tabular-nums ${
-                      t === bestOfRun ? 'bg-[#c6ff3d]/15 text-[#e4ff9c]' : 'bg-white/5 text-sky-100/80'
-                    }`}
-                  >
-                    <span>Lap {i + 1}</span>
-                    <span className="font-semibold">{formatLap(t)}</span>
-                  </div>
-                ))}
-              </div>
-              <div className="mt-2 text-xs text-sky-200/70">Fastest lap is saved on this device. {coarse ? 'Open Menu' : 'Exit full screen'} to post it onchain.</div>
-              <div className="mt-4 flex gap-2">
-                <button
-                  onClick={startRace}
-                  className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-[#c6ff3d] font-display font-bold text-[#0a1630] transition hover:brightness-105 active:scale-[0.98]"
-                >
-                  <RotateCcw size={16} /> Race again · {snap.nextCity}
-                </button>
-                {immersive && (
-                  <button
-                    onClick={exitFullscreen}
-                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-white/20 px-4 text-sm font-medium text-sky-100 hover:bg-white/10"
-                  >
-                    <Minimize2 size={16} /> {coarse ? 'Menu' : 'Exit'}
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {coarse && racing && (tiltStatus === 'denied' || tiltStatus === 'unavailable') && (
+        {coarse && inRace && (tiltStatus === 'denied' || tiltStatus === 'unavailable') && (
           <>
             <div className="pointer-events-none absolute inset-x-0 top-[38%] flex justify-center px-4">
-              <div className="rounded-full border border-amber-300/40 bg-amber-500/20 px-4 py-2 text-center text-xs font-medium text-amber-100">
+              <div className="cut-sm bg-amber-500/25 px-4 py-2 text-center text-xs font-medium text-amber-100">
                 {tiltStatus === 'denied' ? 'Motion access was denied, so tilt steering is off.' : 'Tilt steering is not available here.'} Using on-screen steering instead.
               </div>
             </div>
-            <div className="absolute bottom-20 left-3 flex gap-2 sm:bottom-24">
+            <div className="absolute bottom-20 left-3 flex gap-2 tall:bottom-24">
               <button aria-label="Steer left" {...hold('left')} className={touchBtn}>
                 <ArrowLeft />
               </button>
@@ -435,8 +409,35 @@ export function GameView({ onSnapshot }: { onSnapshot: (s: Snapshot) => void }) 
             </div>
           </>
         )}
-      </div>
 
+        {snap.phase === 'idle' && (
+          <MainMenu snap={snap} coarse={coarse} onStart={startRace} onCourse={(d) => engineRef.current?.selectCity(d)} onOpen={setSheet} />
+        )}
+
+        {snap.phase === 'finished' && (
+          <ResultsPanel snap={snap} coarse={coarse} onAgain={startRace} onMenu={toMenu} onBoard={() => setSheet('board')} />
+        )}
+
+        {sheet === 'controls' && (
+          <Sheet eyebrow="How to drive" title="Controls" onClose={closeSheet}>
+            <ControlsContent coarse={coarse} />
+          </Sheet>
+        )}
+        {sheet === 'records' && (
+          <Sheet eyebrow="This device" title="Course records" onClose={closeSheet} wide>
+            <RecordsContent
+              onPick={(i) => {
+                engineRef.current?.pickCity(i)
+                setSheet(null)
+              }}
+            />
+          </Sheet>
+        )}
+        {sheet === 'board' && (
+          <Sheet eyebrow="Arc Testnet" title="Lap board" onClose={closeSheet} wide>
+            <LapBoardPanel localBestMs={snap.bestMs} city={snap.city} />
+          </Sheet>
+        )}
       </div>
     </div>
   )

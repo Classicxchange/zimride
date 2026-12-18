@@ -23,6 +23,7 @@ import {
 } from './constants'
 import { Particles } from './particles'
 import { renderScene } from './render'
+import { makeTraffic, updateTraffic, wrapRel, type Vehicle } from './traffic'
 import { RIVAL_COUNT, makeRivals, updateRival, type Other, type Rival } from './rivals'
 import { THEMES, type Theme, type ThemeId } from './themes'
 import { SEGMENT_LENGTH, SOLID_HALF, buildTrack, type Sprite, type Track } from './track'
@@ -74,6 +75,10 @@ export interface Snapshot {
   outline: Array<[number, number]>
   outlineAspect: number
   padActive: boolean
+  cityId: ThemeId
+  cityIndex: number
+  cityCount: number
+  stats: CourseStats
 }
 
 export interface Input {
@@ -103,6 +108,45 @@ function trackFor(id: ThemeId): Track {
   return t
 }
 
+export interface CourseStats {
+  km: number
+  tech: number // 0..1 how twisty
+  hills: number // 0..1 how steep
+  traffic: boolean
+  lanes: number
+  weather: string
+}
+
+const statsCache = new Map<ThemeId, CourseStats>()
+function courseStats(track: Track, theme: Theme): CourseStats {
+  let hit = statsCache.get(theme.id)
+  if (hit) return hit
+  const n = track.segments.length
+  let curve = 0
+  let minY = Infinity
+  let maxY = -Infinity
+  for (const sg of track.segments) {
+    curve += Math.abs(sg.curve)
+    minY = Math.min(minY, sg.p1.world.y)
+    maxY = Math.max(maxY, sg.p1.world.y)
+  }
+  hit = {
+    km: Math.round(n * 0.0023 * 10) / 10,
+    tech: clamp(curve / n / 3.4, 0, 1),
+    hills: clamp((maxY - minY) / 16000, 0, 1),
+    traffic: theme.traffic !== false,
+    lanes: theme.lanes ?? 3,
+    weather: theme.weather,
+  }
+  statsCache.set(theme.id, hit)
+  return hit
+}
+
+/** Fastest saved lap on this device for a course, or null. */
+export function readBestLap(id: ThemeId): number | null {
+  return loadBest(id)?.ms ?? null
+}
+
 function loadBest(id: ThemeId): Best | null {
   try {
     const raw = localStorage.getItem(bestKey(id))
@@ -121,6 +165,8 @@ export class Engine {
   private ctx: CanvasRenderingContext2D
   private track: Track = trackFor(THEMES[0].id)
   private particles = new Particles()
+  private traffic: Vehicle[] = []
+  private attractAge = 0
   private lastDt = 0
   private padBoost = 0
   private squat = 0
@@ -173,6 +219,11 @@ export class Engine {
     const ctx = canvas.getContext('2d')
     if (!ctx) throw new Error('Canvas 2D is not available')
     this.ctx = ctx
+    this.resetTraffic()
+  }
+
+  private resetTraffic() {
+    this.traffic = this.theme.traffic === false ? [] : makeTraffic(this.track.length, this.theme.lanes ?? 3, MAX_SPEED)
   }
 
   start() {
@@ -214,6 +265,7 @@ export class Engine {
     if (this.raced) this.themeIndex = (this.themeIndex + 1) % THEMES.length
     this.raced = true
     this.track = trackFor(this.theme.id)
+    this.resetTraffic()
     this.padBoost = 0
     this.dist = 0
     this.playerX = 0
@@ -283,6 +335,7 @@ export class Engine {
       for (let k = from; k <= to; k++) for (const sp of segments[(base + k) % n].sprites) if (sp.kind === 'block') out.push(sp.offset)
       return out
     }
+    let blockHazard: Hazard | null = null
     for (let k = 1; k <= 110; k++) {
       const hit = blocksIn(k, k).filter((o) => Math.abs(o - this.playerX) < reach)
       if (hit.length === 0) continue
@@ -293,9 +346,36 @@ export class Engine {
         if (target === null || Math.abs(lane - this.playerX) < Math.abs(target - this.playerX)) target = lane
       }
       const steer = target === null || Math.abs(target - this.playerX) < 0.12 ? null : target < this.playerX ? 'left' : 'right'
-      return { dist: k * SEGMENT_LENGTH, steer }
+      blockHazard = { dist: k * SEGMENT_LENGTH, steer }
+      break
     }
-    return null
+    // Slow traffic ahead in your lane counts too.
+    const len = this.track.length
+    let nearest: Vehicle | null = null
+    let nearestRel = Infinity
+    for (const t of this.traffic) {
+      const rel = wrapRel(t.dist - this.dist, len)
+      if (rel > 0 && rel < 22000 && rel < nearestRel && Math.abs(t.x - this.playerX) < t.half + CAR_HALF_WIDTH + 0.3) {
+        nearest = t
+        nearestRel = rel
+      }
+    }
+    if (nearest) {
+      const lanes = this.theme.lanes ?? 3
+      let target: number | null = null
+      for (let i = 0; i < lanes; i++) {
+        const lane = -1 + (2 * (i + 0.5)) / lanes
+        const taken = this.traffic.some((t) => {
+          const rel = wrapRel(t.dist - this.dist, len)
+          return rel > -300 && rel < nearestRel + 3000 && Math.abs(t.x - lane) < t.half + CAR_HALF_WIDTH + 0.1
+        })
+        if (taken) continue
+        if (target === null || Math.abs(lane - this.playerX) < Math.abs(target - this.playerX)) target = lane
+      }
+      const steer = target === null || Math.abs(target - this.playerX) < 0.12 ? null : target < this.playerX ? 'left' : 'right'
+      if (!blockHazard || nearestRel < blockHazard.dist) return { dist: nearestRel, steer }
+    }
+    return blockHazard
   }
 
   private snapshot(): Snapshot {
@@ -323,6 +403,10 @@ export class Engine {
       outline: this.track.outline,
       outlineAspect: this.track.outlineAspect,
       padActive: this.padBoost > 0,
+      cityId: this.theme.id,
+      cityIndex: this.themeIndex,
+      cityCount: THEMES.length,
+      stats: courseStats(this.track, this.theme),
       nextCity: THEMES[(this.themeIndex + (this.raced ? 1 : 0)) % THEMES.length].city,
     }
   }
@@ -349,6 +433,10 @@ export class Engine {
   }
 
   private update(dt: number) {
+    if (this.phase === 'idle') {
+      this.updateAttract(dt)
+      return
+    }
     const { input } = this
     const len = this.track.length
 
@@ -419,12 +507,88 @@ export class Engine {
     this.blockedTimer = this.speed < -MAX_SPEED * 0.03 ? 0 : Math.max(0, this.blockedTimer - dt)
     this.skyOffset += seg.curve * forwardPct * dt * 140
 
-    if (racing || this.phase === 'finished') this.updateRivals(dt)
+    if (racing || this.phase === 'finished') {
+      updateTraffic(this.traffic, dt, this.track.length)
+      this.updateRivals(dt)
+    }
     if (racing) {
       this.nitroActive = Math.max(0, this.nitroActive - dt)
       this.padBoost = Math.max(0, this.padBoost - dt)
       this.updateRace(dt, len)
     }
+  }
+
+  /** Menu background: the car cruises the chosen course with the field, and the scene changes every so often. */
+  private updateAttract(dt: number) {
+    const len = this.track.length
+    const seg = this.segmentAt(this.dist + PLAYER_Z)
+    this.attractAge += dt
+    if (this.attractAge > 18) {
+      this.setCity((this.themeIndex + 1) % THEMES.length)
+      return
+    }
+    this.speed += (MAX_SPEED * 0.72 - this.speed) * clamp(dt * 0.7, 0, 1)
+    const lane = Math.sin(this.clock * 0.3) * 0.42
+    this.playerX += (lane - this.playerX) * clamp(dt * 1.6, 0, 1)
+    this.dist += this.speed * dt
+    this.steerVis += (clamp((lane - this.playerX) * 4, -1, 1) - this.steerVis) * clamp(dt * 8, 0, 1)
+    this.boostLevel *= 0.9
+    this.squat *= 0.9
+    this.slip *= 0.9
+    this.brakeVis *= 0.9
+    this.shake = 0
+    this.skyOffset += seg.curve * (this.speed / MAX_SPEED) * dt * 140
+    updateTraffic(this.traffic, dt, len)
+    for (const r of this.rivals) {
+      const others: Other[] = [{ dist: this.dist, x: this.playerX, speed: this.speed }]
+      for (const o of this.rivals) if (o !== r) others.push({ dist: o.dist, x: o.x, speed: o.speed })
+      for (const t of this.traffic) others.push({ dist: r.dist + wrapRel(t.dist - r.dist, len), x: t.x, speed: t.speed })
+      updateRival(r, dt, { segments: this.track.segments, trackLength: len, maxSpeed: MAX_SPEED, accel: ACCEL, carZ: PLAYER_Z, playerDist: this.dist, others })
+    }
+  }
+
+  private loadScene() {
+    this.track = trackFor(this.theme.id)
+    this.resetTraffic()
+    this.rivals = makeRivals()
+    this.dist = 0
+    this.playerX = 0
+    this.best = loadBest(this.theme.id)
+    this.attractAge = 0
+  }
+
+  private setCity(index: number) {
+    this.themeIndex = index
+    this.raced = false
+    this.loadScene()
+    this.onSnapshot(this.snapshot())
+  }
+
+  /** Menu: step to the previous or next course. */
+  selectCity(delta: number) {
+    if (this.phase !== 'idle') return
+    this.setCity((((this.themeIndex + delta) % THEMES.length) + THEMES.length) % THEMES.length)
+  }
+
+  /** Menu: jump straight to a course. */
+  pickCity(index: number) {
+    if (this.phase !== 'idle') return
+    this.setCity(((index % THEMES.length) + THEMES.length) % THEMES.length)
+  }
+
+  /** Leave the results screen and go back to the menu, showing the next course. */
+  toMenu() {
+    // After a finished race the menu offers the next course; quitting mid-race keeps the same one.
+    if (this.raced && this.phase === 'finished') this.themeIndex = (this.themeIndex + 1) % THEMES.length
+    this.raced = false
+    this.phase = 'idle'
+    this.finalStandings = null
+    this.lapTimes = []
+    this.nitroReady = false
+    this.nitroActive = 0
+    this.padBoost = 0
+    this.loadScene()
+    this.onSnapshot(this.snapshot())
   }
 
   /** Spend the nitro charge: a strong, short burst of speed. */
@@ -521,6 +685,7 @@ export class Engine {
     for (const r of this.rivals) {
       const others: Other[] = [{ dist: this.dist, x: this.playerX, speed: this.speed }]
       for (const o of this.rivals) if (o !== r) others.push({ dist: o.dist, x: o.x, speed: o.speed })
+      for (const t of this.traffic) others.push({ dist: r.dist + wrapRel(t.dist - r.dist, length), x: t.x, speed: t.speed })
       updateRival(r, dt, { segments, trackLength: length, maxSpeed: MAX_SPEED, accel: ACCEL, carZ: PLAYER_Z, playerDist: this.dist, others })
       if (r.finishedAt === null && r.dist >= LAPS * length) r.finishedAt = this.clock
     }
@@ -547,6 +712,27 @@ export class Engine {
         this.playerX = clamp(this.playerX - side * 1.2 * dt, -2.4, 2.4)
         r.x += side * 1.2 * dt
       }
+    }
+    // Traffic is solid too: ram it and you lose speed, so pick a clear lane.
+    for (const t of this.traffic) {
+      const dz = wrapRel(t.dist - this.dist, length)
+      const gap = t.length / 2 + CAR_HALF_LEN
+      if (Math.abs(t.x - this.playerX) >= t.half + CAR_HALF_WIDTH || Math.abs(dz) >= gap) continue
+      if (dz >= 0) {
+        if (this.speed > t.speed) {
+          if (this.speed - t.speed > MAX_SPEED * 0.25) this.shake = Math.max(this.shake, 0.8)
+          this.speed = Math.max(0, t.speed * 0.6)
+        }
+        this.dist += dz - gap
+      } else if (this.speed < 0) {
+        this.dist += dz + gap
+        this.speed = 0
+        this.blockedTimer = 3
+      } else {
+        t.dist += -gap - dz
+        t.speed = Math.min(t.speed, Math.max(0, this.speed))
+      }
+      if (this.dist < 0) this.dist = 0
     }
   }
 
@@ -616,6 +802,7 @@ export class Engine {
       skyOffset: this.skyOffset,
       clock: this.clock,
       rivals: this.rivals,
+      traffic: this.traffic,
       theme: this.theme,
       reversing: this.speed < -MAX_SPEED * 0.01,
       drawDistance: this.drawDistance,

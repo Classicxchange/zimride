@@ -13,3 +13,136 @@ body {
   background: #050a1c;
   color: #e9f6ff;
 }
+
+/* ---- Zimride racing UI ---- */
+:root {
+  --lime: #c6ff3d;
+  --ink: #070b14;
+}
+
+body {
+  background: var(--ink);
+  overscroll-behavior: none;
+}
+
+.cut {
+  clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 18px 100%, 0 calc(100% - 18px));
+}
+.cut-sm {
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+}
+.slant {
+  clip-path: polygon(16px 0, 100% 0, calc(100% - 16px) 100%, 0 100%);
+}
+
+.panel {
+  background: linear-gradient(180deg, rgba(14, 22, 38, 0.9), rgba(7, 11, 20, 0.86));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07), inset 3px 0 0 var(--lime);
+}
+.panel-quiet {
+  background: linear-gradient(180deg, rgba(14, 22, 38, 0.86), rgba(7, 11, 20, 0.82));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.btn-race {
+  background: linear-gradient(90deg, #dcff66, #b4f01f);
+  color: #0a1020;
+  font-family: 'Chakra Petch', sans-serif;
+  font-weight: 700;
+  font-style: italic;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+.btn-race:hover {
+  filter: brightness(1.07);
+  transform: translateX(6px);
+}
+.btn-race:active {
+  transform: translateX(6px) scale(0.98);
+}
+.btn-race:focus-visible {
+  box-shadow: inset 0 0 0 3px #fff;
+  outline: none;
+}
+
+.btn-ghost {
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  color: #e9f2ff;
+  font-family: 'Chakra Petch', sans-serif;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+.btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.15);
+  transform: translateX(4px);
+}
+.btn-ghost:focus-visible {
+  box-shadow: inset 0 0 0 2px #fff;
+  outline: none;
+}
+
+.hatch {
+  background-image: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.06) 0 2px, transparent 2px 9px);
+}
+
+.num {
+  font-family: 'Chakra Petch', sans-serif;
+  font-variant-numeric: tabular-nums;
+  font-style: italic;
+  font-weight: 700;
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateX(-28px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes scene-fade {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+.menu-in {
+  animation: menu-in 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.card-in {
+  animation: card-in 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) 0.15s both;
+}
+.scene-fade {
+  animation: scene-fade 0.8s ease-out both;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu-in,
+  .card-in,
+  .scene-fade {
+    animation: none;
+  }
+  .btn-race:hover,
+  .btn-ghost:hover {
+    transform: none;
+  }
+}
